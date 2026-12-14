@@ -1,0 +1,8 @@
+.clasp.json
+.clasprc.json
+.env
+.gobilda_cookie
+.cookies.json
+dist/
+node_modules/
+.DS_Store
