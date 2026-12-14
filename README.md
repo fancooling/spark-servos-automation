@@ -2,7 +2,7 @@
 
 TypeScript Google Apps Script project that periodically checks your goBILDA orders (`account.php?action=order_status`), extracts items/quantities and tracking numbers from each order detail page, verifies real carrier delivery status, and updates your Google Sheet.
 
-Because goBILDA marks an order `Completed` as soon as it ships, **Overall Status** stays **`Shipped`** until the shipping carrier confirms delivery, then changes to **`Delivered`** (and is skipped on all future runs).
+Because goBILDA marks an order `Completed` as soon as it ships, **Status** stays **`Shipped`** while in transit and only changes to **`Delivered`** once the order is fully shipped and every package is confirmed delivered by the carrier (and is skipped on all future runs).
 
 ## Project Structure
 

@@ -18,7 +18,10 @@ export function getTargetSheet(): GoogleAppsScript.Spreadsheet.Sheet {
 }
 
 export function ensureHeadersAndFormatting(sheet: GoogleAppsScript.Spreadsheet.Sheet): void {
-  if (sheet.getLastRow() > 0) return;
+  if (sheet.getLastRow() > 0) {
+    migrateLegacyStatusColumns(sheet);
+    return;
+  }
 
   sheet.getRange(1, 1, 1, HEADERS.length).setValues([[...HEADERS]]);
   sheet.setFrozenRows(1);
@@ -27,12 +30,12 @@ export function ensureHeadersAndFormatting(sheet: GoogleAppsScript.Spreadsheet.S
   headerRange.setFontWeight('bold');
   headerRange.setBackground('#e8f0fe');
 
-  const widths = [115, 120, 155, 145, 360, 75, 95, 85, 210, 155, 280, 130];
+  const widths = [115, 120, 155, 360, 75, 95, 85, 210, 155, 280, 130];
   widths.forEach((w, i) => sheet.setColumnWidth(i + 1, w));
 
-  sheet.getRange('E:E').setWrap(true);
-  sheet.getRange('I:I').setWrap(true);
-  sheet.getRange('K:K').setWrap(true);
+  sheet.getRange('D:D').setWrap(true);
+  sheet.getRange('H:H').setWrap(true);
+  sheet.getRange('J:J').setWrap(true);
 
   const statusCol = sheet.getRange('C2:C1000');
   const rules = [
@@ -58,6 +61,30 @@ export function ensureHeadersAndFormatting(sheet: GoogleAppsScript.Spreadsheet.S
   sheet.setConditionalFormatRules(rules);
 }
 
+/**
+ * One-time migration for existing sheets that still have separate
+ * "Overall Status" (Col C) and "goBILDA Status" (Col D) columns.
+ * Deletes Col D so existing rows (including skipped Delivered rows and
+ * manual columns to the right) shift cleanly into the 11-column layout.
+ */
+function migrateLegacyStatusColumns(sheet: GoogleAppsScript.Spreadsheet.Sheet): void {
+  const lastCol = sheet.getLastColumn();
+  if (lastCol < 4) return;
+
+  const headerRow = sheet
+    .getRange(1, 1, 1, Math.min(lastCol, 12))
+    .getDisplayValues()[0]
+    .map((h) => String(h || '').trim());
+
+  if (headerRow[2] === 'Overall Status' && headerRow[3] === 'goBILDA Status') {
+    sheet.deleteColumn(4);
+    sheet.getRange(1, 1, 1, HEADERS.length).setValues([[...HEADERS]]);
+    Logger.log('Migrated sheet: merged "Overall Status" and "goBILDA Status" into "Status".');
+  } else if (headerRow[2] === 'Overall Status' && headerRow[3] === 'Items & Qty') {
+    sheet.getRange(1, 3).setValue('Status');
+  }
+}
+
 export function readExistingRows(
   sheet: GoogleAppsScript.Spreadsheet.Sheet
 ): Record<string, ExistingRowInfo> {
@@ -71,8 +98,8 @@ export function readExistingRows(
     if (!orderId) continue;
     map[orderId] = {
       rowIndex: i + 2,
-      overallStatus: String(displayValues[i][2] || '').trim(),
-      itemsText: String(displayValues[i][4] || '').trim(),
+      status: String(displayValues[i][2] || '').trim(),
+      itemsText: String(displayValues[i][3] || '').trim(),
     };
   }
   return map;
@@ -82,7 +109,7 @@ export function buildRowValues(
   order: OrderSummary,
   details: OrderDetails,
   shipping: ShippingResolution,
-  overallStatus: string,
+  status: string,
   nowStr: string
 ): (string | number)[] {
   const itemsText = details.items
@@ -108,8 +135,7 @@ export function buildRowValues(
   return [
     orderCell,
     order.orderDate,
-    overallStatus,
-    order.gobildaStatus,
+    status,
     itemsText,
     details.totalQty || '',
     details.grandTotal,

@@ -6,7 +6,7 @@ import {
   getTargetSheet,
   readExistingRows,
 } from './sheet.ts';
-import { computeOverallStatus, resolveShippingStatus } from './tracking.ts';
+import { computeOrderStatus, resolveShippingStatus } from './tracking.ts';
 
 /**
  * Main scheduled entry point.
@@ -48,7 +48,7 @@ function runSync(forceRefresh: boolean): void {
     const alreadyDelivered =
       !forceRefresh &&
       prev &&
-      prev.overallStatus === CONFIG.STATUS_FULLY_COMPLETED &&
+      prev.status === CONFIG.STATUS_FULLY_COMPLETED &&
       prev.itemsText !== '';
 
     if (alreadyDelivered) {
@@ -58,8 +58,8 @@ function runSync(forceRefresh: boolean): void {
 
     const details = fetchOrderDetails(jar, order.orderId);
     const shipping = resolveShippingStatus(order.gobildaStatus, details.shipments);
-    const overallStatus = computeOverallStatus(order.gobildaStatus, shipping);
-    const rowValues = buildRowValues(order, details, shipping, overallStatus, nowStr);
+    const status = computeOrderStatus(order.gobildaStatus, shipping);
+    const rowValues = buildRowValues(order, details, shipping, status, nowStr);
 
     if (prev) {
       sheet.getRange(prev.rowIndex, 1, 1, HEADERS.length).setValues([rowValues]);
@@ -71,9 +71,11 @@ function runSync(forceRefresh: boolean): void {
     Utilities.sleep(300);
   }
 
-  const lastRow = sheet.getLastRow();
-  if (lastRow > 2) {
-    sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).sort({ column: 1, ascending: false });
+  if (updatedCount > 0) {
+    const lastRow = sheet.getLastRow();
+    if (lastRow > 2) {
+      sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).sort({ column: 1, ascending: false });
+    }
   }
 
   Logger.log(

@@ -176,7 +176,7 @@ export function fetchAllOrderSummaries(
   const remainingOpenIds = new Set<string>();
   if (!forceRefresh) {
     for (const [id, row] of Object.entries(existingMap)) {
-      if (row.overallStatus !== CONFIG.STATUS_FULLY_COMPLETED || row.itemsText === '') {
+      if (row.status !== CONFIG.STATUS_FULLY_COMPLETED || row.itemsText === '') {
         remainingOpenIds.add(id);
       }
     }
@@ -196,7 +196,7 @@ export function fetchAllOrderSummaries(
 
       if (idx === pageOrders.length - 1) {
         const prev = existingMap[order.orderId];
-        if (prev && prev.overallStatus === CONFIG.STATUS_FULLY_COMPLETED && prev.itemsText !== '') {
+        if (prev && prev.status === CONFIG.STATUS_FULLY_COMPLETED && prev.itemsText !== '') {
           oldestAlreadySynced = true;
         }
       }

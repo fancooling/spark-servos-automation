@@ -43,6 +43,6 @@ export interface ShippingResolution {
 
 export interface ExistingRowInfo {
   rowIndex: number;
-  overallStatus: string;
+  status: string;
   itemsText: string;
 }

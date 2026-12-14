@@ -26,9 +26,9 @@ Public automation repository (`https://github.com/fancooling/spark-servos-automa
 - `test/tracker.test.ts` — Unit tests for HTML parsing, status progression, and early-stop pagination.
 
 ### Domain Behavior
-- **Status progression (`Overall Status`, Column C):** Pre-shipment goBILDA status (e.g., `Awaiting fulfillment`) → **`Shipped`** (while shipped/in-transit/unverified) → **`Delivered`** (only after carrier confirms delivery). Do not add granular `Shipped (...)` sub-states to Column C; detailed carrier scan info belongs in Columns J–K (`Shipping Status`, `Shipping Details`).
+- **Status progression (`Status`, Column C):** Single merged status column combining goBILDA status and carrier delivery state: pre-shipment goBILDA status (e.g., `Awaiting fulfillment`, `Partially Shipped`) → **`Shipped`** (when goBILDA marks `Completed`/shipped while still in transit or unverified) → **`Delivered`** (only when goBILDA completed/shipped the full order and every shipment is confirmed delivered by the carrier). Do not add granular `Shipped (...)` sub-states to Column C; detailed carrier scan info belongs in Columns I–J (`Shipping Status`, `Shipping Details`).
 - **Spreadsheet-first / incremental syncing:** Read existing rows first. Skip `view_order` and carrier lookups for orders already marked `Delivered` (with items populated), and stop paginating older `order_status` pages once an already-delivered order is reached and no older open orders remain.
-- **Preserve manual columns:** Only write Columns A–L; never overwrite columns added to the right of Column L.
+- **Preserve manual columns:** Only write Columns A–K; never overwrite columns added to the right of Column K.
 
 ### Script Properties (configured on `script.google.com`)
 - **Required:** `GOBILDA_EMAIL`, `GOBILDA_PASSWORD`, `SPREADSHEET_ID`

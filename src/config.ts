@@ -27,8 +27,7 @@ export function getSpreadsheetConfig(): { spreadsheetId: string; sheetGid: numbe
 export const HEADERS: readonly string[] = [
   'Order #',
   'Order Date',
-  'Overall Status',
-  'goBILDA Status',
+  'Status',
   'Items & Qty',
   'Total Qty',
   'Grand Total',

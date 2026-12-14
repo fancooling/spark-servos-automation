@@ -59,18 +59,27 @@ export function resolveShippingStatus(
   };
 }
 
-export function computeOverallStatus(gobildaStatus: string, shipping: ShippingResolution): string {
+export function computeOrderStatus(gobildaStatus: string, shipping: ShippingResolution): string {
   if (/cancel|refund|declin/i.test(gobildaStatus)) {
     return gobildaStatus;
   }
 
-  const gobildaSaysShipped = /completed|shipped/i.test(gobildaStatus);
+  // Partially shipped orders are not fully delivered even if an initial parcel arrived
+  if (/partial/i.test(gobildaStatus)) {
+    return gobildaStatus;
+  }
+
+  const gobildaSaysShipped = /\b(completed|shipped)\b/i.test(gobildaStatus);
   if (!gobildaSaysShipped && shipping.shipments.length === 0) {
     return gobildaStatus;
   }
 
-  // Only mark Delivered once the carrier confirms delivery; otherwise Shipped
-  return shipping.allDelivered ? CONFIG.STATUS_FULLY_COMPLETED : 'Shipped';
+  // Only mark Delivered once goBILDA completed/shipped the full order AND every shipment is delivered
+  if (gobildaSaysShipped && shipping.allDelivered) {
+    return CONFIG.STATUS_FULLY_COMPLETED;
+  }
+
+  return 'Shipped';
 }
 
 export function lookupCarrierTracking(carrier: string, trackingNumber: string): CarrierTrackResult {

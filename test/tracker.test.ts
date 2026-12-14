@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { HEADERS } from '../src/config.ts';
 import {
   fetchAllOrderSummaries,
   parseOrderDetailHtml,
   parseOrderListHtml,
 } from '../src/gobilda.ts';
-import { computeOverallStatus, resolveShippingStatus } from '../src/tracking.ts';
+import { buildRowValues } from '../src/sheet.ts';
+import { computeOrderStatus, resolveShippingStatus } from '../src/tracking.ts';
 
 test('parseOrderListHtml extracts order id, status, and placed date', () => {
   const html = `
@@ -70,23 +72,86 @@ test('parseOrderDetailHtml extracts items, quantities, SKU, grand total, and USP
   assert.equal(details.shipments[0].trackingNumber, '9400100000000000000001');
 });
 
-test('computeOverallStatus uses simple Awaiting -> Shipped -> Delivered progression', () => {
+test('computeOrderStatus merges goBILDA and carrier status into Awaiting -> Shipped -> Delivered', () => {
   const notShipped = resolveShippingStatus('Awaiting fulfillment', []);
-  assert.equal(computeOverallStatus('Awaiting fulfillment', notShipped), 'Awaiting fulfillment');
+  assert.equal(computeOrderStatus('Awaiting fulfillment', notShipped), 'Awaiting fulfillment');
+
+  const noTracking = resolveShippingStatus('Completed', []);
+  assert.equal(computeOrderStatus('Completed', noTracking), 'Shipped');
 
   const inTransit = resolveShippingStatus(
     'Completed',
     [{ carrier: 'USPS', trackingNumber: '94001', trackingUrl: '' }],
     () => ({ delivered: false, status: 'In Transit', details: 'On the way' })
   );
-  assert.equal(computeOverallStatus('Completed', inTransit), 'Shipped');
+  assert.equal(computeOrderStatus('Completed', inTransit), 'Shipped');
+
+  const multiPartialDelivery = resolveShippingStatus(
+    'Completed',
+    [
+      { carrier: 'USPS', trackingNumber: '94001', trackingUrl: '' },
+      { carrier: 'FedEx', trackingNumber: '123456789012', trackingUrl: '' },
+    ],
+    (_carrier, tn) =>
+      tn === '94001'
+        ? { delivered: true, status: 'Delivered', details: 'Left at porch' }
+        : { delivered: false, status: 'In Transit', details: 'In transit' }
+  );
+  assert.equal(computeOrderStatus('Completed', multiPartialDelivery), 'Shipped');
+
+  const partiallyShippedOrder = resolveShippingStatus(
+    'Partially Shipped',
+    [{ carrier: 'USPS', trackingNumber: '94001', trackingUrl: '' }],
+    () => ({ delivered: true, status: 'Delivered', details: 'Left at mailbox' })
+  );
+  assert.equal(computeOrderStatus('Partially Shipped', partiallyShippedOrder), 'Partially Shipped');
 
   const delivered = resolveShippingStatus(
     'Completed',
     [{ carrier: 'USPS', trackingNumber: '94001', trackingUrl: '' }],
     () => ({ delivered: true, status: 'Delivered', details: 'Left at mailbox' })
   );
-  assert.equal(computeOverallStatus('Completed', delivered), 'Delivered');
+  assert.equal(computeOrderStatus('Completed', delivered), 'Delivered');
+
+  const cancelled = resolveShippingStatus('Cancelled', []);
+  assert.equal(computeOrderStatus('Cancelled', cancelled), 'Cancelled');
+});
+
+test('buildRowValues outputs merged 11-column layout without separate goBILDA Status column', () => {
+  assert.equal(HEADERS.length, 11);
+  assert.equal(HEADERS[2], 'Status');
+  assert.equal(HEADERS[3], 'Items & Qty');
+
+  const shipping = resolveShippingStatus(
+    'Completed',
+    [{ carrier: 'FedEx', trackingNumber: '123456789012', trackingUrl: 'https://example.com/track' }],
+    () => ({ delivered: false, status: 'In Transit', details: 'In transit' })
+  );
+  const status = computeOrderStatus('Completed', shipping);
+  const row = buildRowValues(
+    {
+      orderId: '100000001',
+      orderUrl: 'https://www.gobilda.com/account.php?action=view_order&order_id=100000001',
+      gobildaStatus: 'Completed',
+      orderDate: 'Dec 12th 2026',
+      summaryHint: '',
+    },
+    {
+      items: [{ qty: 2, name: 'Servo', sku: '2000-0025-0002', price: '$29.99' }],
+      totalQty: 2,
+      grandTotal: '$59.98',
+      shipments: shipping.shipments,
+    },
+    shipping,
+    status,
+    '2026-12-13 20:00'
+  );
+
+  assert.equal(row.length, HEADERS.length);
+  assert.equal(row[2], 'Shipped');
+  assert.equal(row[3], '2 × Servo [2000-0025-0002]');
+  assert.equal(row[6], 'FedEx');
+  assert.equal(row[8], 'In Transit');
 });
 
 test('fetchAllOrderSummaries stops paginating once history is already Delivered', () => {
@@ -114,8 +179,8 @@ test('fetchAllOrderSummaries stops paginating once history is already Delivered'
   fetchAllOrderSummaries(
     {},
     {
-      '104': { rowIndex: 2, overallStatus: 'Delivered', itemsText: '1 × Bolt' },
-      '103': { rowIndex: 3, overallStatus: 'Delivered', itemsText: '1 × Nut' },
+      '104': { rowIndex: 2, status: 'Delivered', itemsText: '1 × Bolt' },
+      '103': { rowIndex: 3, status: 'Delivered', itemsText: '1 × Nut' },
     },
     false,
     fetcher
@@ -127,8 +192,8 @@ test('fetchAllOrderSummaries stops paginating once history is already Delivered'
   fetchAllOrderSummaries(
     {},
     {
-      '104': { rowIndex: 2, overallStatus: 'Delivered', itemsText: '1 × Bolt' },
-      '103': { rowIndex: 3, overallStatus: 'Shipped', itemsText: '1 × Nut' },
+      '104': { rowIndex: 2, status: 'Delivered', itemsText: '1 × Bolt' },
+      '103': { rowIndex: 3, status: 'Shipped', itemsText: '1 × Nut' },
     },
     false,
     fetcher
