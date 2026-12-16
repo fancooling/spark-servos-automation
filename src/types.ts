@@ -32,6 +32,7 @@ export interface CarrierTrackResult {
   delivered: boolean;
   status: string;
   details: string;
+  detectedCarrier?: string;
 }
 
 export interface ShippingResolution {

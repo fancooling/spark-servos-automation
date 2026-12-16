@@ -1,5 +1,11 @@
 import { CONFIG } from './config.ts';
-import { buildCarrierTrackingUrl, cleanText, decodeHtml, normalizeCarrier } from './html.ts';
+import {
+  buildCarrierTrackingUrl,
+  cleanText,
+  decodeHtml,
+  detectCarrierFromUrl,
+  normalizeCarrier,
+} from './html.ts';
 import type { CookieJar, ExistingRowInfo, OrderDetails, OrderItem, OrderSummary, Shipment } from './types.ts';
 
 // ---------------------------------------------------------------------------
@@ -306,6 +312,7 @@ export function parseOrderDetailHtml(html: string): OrderDetails {
   while ((m = trackRegex.exec(html)) !== null) {
     const rawDd = m[1];
     const hrefMatch = rawDd.match(/href="([^"]+)"/i);
+    const rawHref = hrefMatch ? decodeHtml(hrefMatch[1]) : '';
     const text = cleanText(rawDd);
     if (!text) continue;
 
@@ -313,7 +320,7 @@ export function parseOrderDetailHtml(html: string): OrderDetails {
     const parts = text.split(/\s*(?:—|–|-)\s*/);
     const trackingNumber = parts[0].trim();
     const carrierRaw = parts.length > 1 ? parts.slice(1).join(' ').trim() : '';
-    const carrier = normalizeCarrier(carrierRaw, trackingNumber);
+    const carrier = normalizeCarrier(carrierRaw || detectCarrierFromUrl(rawHref), trackingNumber);
 
     if (!trackingNumber || seenTrack.has(trackingNumber)) continue;
     seenTrack.add(trackingNumber);
@@ -321,9 +328,7 @@ export function parseOrderDetailHtml(html: string): OrderDetails {
     shipments.push({
       trackingNumber,
       carrier,
-      trackingUrl: hrefMatch
-        ? decodeHtml(hrefMatch[1])
-        : buildCarrierTrackingUrl(carrier, trackingNumber),
+      trackingUrl: buildCarrierTrackingUrl(carrier, trackingNumber) || rawHref,
     });
   }
 

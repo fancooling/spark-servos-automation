@@ -22,17 +22,49 @@ export function escapeFormulaStr(value: string): string {
   return String(value || '').replace(/"/g, '""');
 }
 
-export function normalizeCarrier(carrierRaw: string, trackingNumber: string): string {
-  const raw = String(carrierRaw || '').toUpperCase();
-  if (raw.includes('USPS')) return 'USPS';
-  if (raw.includes('UPS')) return 'UPS';
-  if (raw.includes('FEDEX')) return 'FedEx';
-  if (raw.includes('DHL')) return 'DHL';
+export function normalizeCarrierLabel(carrierRaw: string): string {
+  const raw = String(carrierRaw || '').trim();
+  if (!raw) return '';
+  if (/\bUSPS\b|US[-_\s]POST|UNITED STATES POSTAL/i.test(raw)) return 'USPS';
+  if (/\bUPS\b|^UPS[-_]/i.test(raw)) return 'UPS';
+  if (/FED[-_\s]?EX/i.test(raw)) return 'FedEx';
+  if (/\bDHL\b|^DHL[-_]/i.test(raw)) return 'DHL';
+  if (/\bONTRAC\b/i.test(raw)) return 'OnTrac';
+  if (/\bLASERSHIP\b/i.test(raw)) return 'LaserShip';
+  return '';
+}
 
-  // Fallback inference from tracking number format
-  if (/^1Z[0-9A-Z]{16}$/i.test(trackingNumber)) return 'UPS';
-  if (/^(94|93|92|91|420)\d{18,}$/.test(trackingNumber)) return 'USPS';
-  if (/^\d{12,15}$/.test(trackingNumber)) return 'FedEx';
+export function detectCarrierFromUrl(url: string): string {
+  const u = String(url || '').toLowerCase();
+  if (u.includes('usps.com')) return 'USPS';
+  if (u.includes('ups.com')) return 'UPS';
+  if (u.includes('fedex.com')) return 'FedEx';
+  if (u.includes('dhl.com')) return 'DHL';
+  if (u.includes('ontrac.com')) return 'OnTrac';
+  return '';
+}
+
+export function detectUnambiguousCarrier(trackingNumber: string): string {
+  const compact = String(trackingNumber || '').replace(/\s+/g, '');
+  if (!compact) return '';
+  if (/^1Z[0-9A-Z]{16}$/i.test(compact)) return 'UPS';
+  if (/^(?:\d{12}|\d{15}|96\d{18,20})$/.test(compact)) return 'FedEx';
+  if (/^(?:(?:94|93|91|420)\d{18,}|[A-Z]{2}\d{9}US)$/i.test(compact)) return 'USPS';
+  return '';
+}
+
+export function normalizeCarrier(carrierRaw: string, trackingNumber: string): string {
+  // Unambiguous tracking number formats take precedence over a mismatched merchant label
+  const unambiguous = detectUnambiguousCarrier(trackingNumber);
+  if (unambiguous) return unambiguous;
+
+  const fromLabel = normalizeCarrierLabel(carrierRaw);
+  if (fromLabel) return fromLabel;
+
+  // Fallback inference for less-specific tracking number formats
+  const compact = String(trackingNumber || '').replace(/\s+/g, '');
+  if (/^(?:92|95)\d{18,}$/.test(compact)) return 'USPS';
+  if (/^\d{12,15}$/.test(compact)) return 'FedEx';
   return carrierRaw || 'Unknown';
 }
 
@@ -42,5 +74,6 @@ export function buildCarrierTrackingUrl(carrier: string, trackingNumber: string)
   if (carrier === 'UPS') return `https://www.ups.com/track?tracknum=${tn}`;
   if (carrier === 'FedEx') return `https://www.fedex.com/fedextrack/?trknbr=${tn}`;
   if (carrier === 'DHL') return `https://www.dhl.com/us-en/home/tracking.html?tracking-id=${tn}`;
+  if (carrier === 'OnTrac') return `https://www.ontrac.com/tracking/?number=${tn}`;
   return '';
 }

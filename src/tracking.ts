@@ -1,4 +1,5 @@
 import { CONFIG } from './config.ts';
+import { buildCarrierTrackingUrl, normalizeCarrierLabel } from './html.ts';
 import type { CarrierTrackResult, Shipment, ShippingResolution } from './types.ts';
 
 export function resolveShippingStatus(
@@ -31,10 +32,22 @@ export function resolveShippingStatus(
     }
   });
 
+  const resolvedShipments: Shipment[] = shipments.map((s, idx) => {
+    const detected = results[idx]?.detectedCarrier;
+    if (detected && detected !== s.carrier) {
+      return {
+        ...s,
+        carrier: detected,
+        trackingUrl: buildCarrierTrackingUrl(detected, s.trackingNumber) || s.trackingUrl,
+      };
+    }
+    return s;
+  });
+
   const allDelivered = results.every((r) => r.delivered);
   const statuses = results.map((r) => r.status);
   const detailLines = results.map((r, idx) => {
-    const prefix = results.length > 1 ? `[${shipments[idx].trackingNumber}] ` : '';
+    const prefix = results.length > 1 ? `[${resolvedShipments[idx].trackingNumber}] ` : '';
     return prefix + (r.details || r.status);
   });
 
@@ -52,7 +65,7 @@ export function resolveShippingStatus(
   }
 
   return {
-    shipments,
+    shipments: resolvedShipments,
     status: aggregateStatus,
     details: detailLines.join('\n'),
     allDelivered,
@@ -186,34 +199,25 @@ function trackViaShippo(token: string, carrier: string, trackingNumber: string):
   };
 }
 
-function trackViaShip24(apiKey: string, trackingNumber: string): CarrierTrackResult {
-  const resp = UrlFetchApp.fetch('https://api.ship24.com/public/v1/trackers/track', {
-    method: 'post',
-    contentType: 'application/json',
-    muteHttpExceptions: true,
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      Accept: 'application/json',
-    },
-    payload: JSON.stringify({ trackingNumber }),
-  });
-
-  if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
-    return {
-      delivered: false,
-      status: 'Lookup Error',
-      details: `Ship24 HTTP ${resp.getResponseCode()}: ${resp.getContentText().slice(0, 160)}`,
-    };
-  }
-
-  const data = JSON.parse(resp.getContentText()) as {
-    data?: {
-      trackings?: Array<{
-        shipment?: { statusMilestone?: string };
-        events?: Array<{ status?: string; location?: string; occurrenceDatetime?: string }>;
+export interface Ship24TrackingPayload {
+  data?: {
+    trackings?: Array<{
+      tracker?: { courierCode?: string[] };
+      shipment?: {
+        statusMilestone?: string;
+        couriers?: Array<{ courierCode?: string }>;
+      };
+      events?: Array<{
+        status?: string;
+        location?: string;
+        occurrenceDatetime?: string;
+        courierCode?: string;
       }>;
-    };
+    }>;
   };
+}
+
+export function parseShip24Response(data: Ship24TrackingPayload): CarrierTrackResult {
   const tracking = data.data?.trackings?.[0];
   if (!tracking) {
     return { delivered: false, status: 'Unknown', details: 'No tracking data returned by Ship24' };
@@ -242,11 +246,44 @@ function trackViaShip24(apiKey: string, trackingNumber: string): CarrierTrackRes
     .filter(Boolean)
     .join(' | ');
 
+  const rawCourierCode =
+    latestEvent.courierCode ||
+    tracking.events?.find((e) => e.courierCode)?.courierCode ||
+    tracking.shipment?.couriers?.[0]?.courierCode ||
+    tracking.tracker?.courierCode?.[0] ||
+    '';
+  const detectedCarrier = normalizeCarrierLabel(rawCourierCode) || undefined;
+
   return {
     delivered: milestone === 'delivered',
     status: labelMap[milestone] || milestone,
     details: summary,
+    ...(detectedCarrier ? { detectedCarrier } : {}),
   };
+}
+
+function trackViaShip24(apiKey: string, trackingNumber: string): CarrierTrackResult {
+  const resp = UrlFetchApp.fetch('https://api.ship24.com/public/v1/trackers/track', {
+    method: 'post',
+    contentType: 'application/json',
+    muteHttpExceptions: true,
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      Accept: 'application/json',
+    },
+    payload: JSON.stringify({ trackingNumber }),
+  });
+
+  if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
+    return {
+      delivered: false,
+      status: 'Lookup Error',
+      details: `Ship24 HTTP ${resp.getResponseCode()}: ${resp.getContentText().slice(0, 160)}`,
+    };
+  }
+
+  const data = JSON.parse(resp.getContentText()) as Ship24TrackingPayload;
+  return parseShip24Response(data);
 }
 
 function trackViaUspsApi(

@@ -7,7 +7,11 @@ import {
   parseOrderListHtml,
 } from '../src/gobilda.ts';
 import { buildRowValues } from '../src/sheet.ts';
-import { computeOrderStatus, resolveShippingStatus } from '../src/tracking.ts';
+import {
+  computeOrderStatus,
+  parseShip24Response,
+  resolveShippingStatus,
+} from '../src/tracking.ts';
 
 test('parseOrderListHtml extracts order id, status, and placed date', () => {
   const html = `
@@ -70,6 +74,120 @@ test('parseOrderDetailHtml extracts items, quantities, SKU, grand total, and USP
   assert.equal(details.shipments.length, 1);
   assert.equal(details.shipments[0].carrier, 'USPS');
   assert.equal(details.shipments[0].trackingNumber, '9400100000000000000001');
+  assert.equal(
+    details.shipments[0].trackingUrl,
+    'https://tools.usps.com/go/TrackConfirmAction?tLabels=9400100000000000000001'
+  );
+});
+
+test('parseOrderDetailHtml overrides mismatched carrier label and URL from tracking format', () => {
+  const html = `
+    <dt class="definitionList-key">Tracking Link:</dt>
+    <dd class="definitionList-value">
+      <a href="https://tools.usps.com/go/TrackConfirmAction?tLabels=123456789012">123456789012</a> &mdash; USPS
+    </dd>
+    <dt class="definitionList-key">Tracking Link:</dt>
+    <dd class="definitionList-value">
+      <a href="https://tools.usps.com/go/TrackConfirmAction?tLabels=1Z999AA10123456784">1Z999AA10123456784</a> &mdash; USPS
+    </dd>
+    <dt class="definitionList-key">Tracking Link:</dt>
+    <dd class="definitionList-value">
+      <a href="https://custom.example/track/ABC123">ABC123</a> &mdash; CustomCarrier
+    </dd>`;
+
+  const details = parseOrderDetailHtml(html);
+  assert.equal(details.shipments.length, 3);
+
+  assert.equal(details.shipments[0].carrier, 'FedEx');
+  assert.equal(
+    details.shipments[0].trackingUrl,
+    'https://www.fedex.com/fedextrack/?trknbr=123456789012'
+  );
+
+  assert.equal(details.shipments[1].carrier, 'UPS');
+  assert.equal(
+    details.shipments[1].trackingUrl,
+    'https://www.ups.com/track?tracknum=1Z999AA10123456784'
+  );
+
+  assert.equal(details.shipments[2].carrier, 'CustomCarrier');
+  assert.equal(details.shipments[2].trackingUrl, 'https://custom.example/track/ABC123');
+});
+
+test('parseShip24Response and resolveShippingStatus update carrier and trackingUrl from detected courier', () => {
+  const parsedFedEx = parseShip24Response({
+    data: {
+      trackings: [
+        {
+          shipment: { statusMilestone: 'in_transit' },
+          events: [
+            {
+              status: 'Arrived At FedEx Facility',
+              location: 'MEMPHIS - TN',
+              occurrenceDatetime: '2026-12-15T09:51:00Z',
+              courierCode: 'fedex',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(parsedFedEx.status, 'In Transit');
+  assert.equal(parsedFedEx.detectedCarrier, 'FedEx');
+  assert.equal(parsedFedEx.details, 'Arrived At FedEx Facility | MEMPHIS - TN | 2026-12-15 09:51');
+
+  const parsedUsps = parseShip24Response({
+    data: {
+      trackings: [
+        {
+          shipment: {
+            statusMilestone: 'delivered',
+            couriers: [{ courierCode: 'us-post' }],
+          },
+          events: [{ status: 'Delivered', location: 'SEATTLE - WA' }],
+        },
+      ],
+    },
+  });
+  assert.equal(parsedUsps.delivered, true);
+  assert.equal(parsedUsps.detectedCarrier, 'USPS');
+
+  const shipping = resolveShippingStatus(
+    'Completed',
+    [
+      {
+        carrier: 'USPS',
+        trackingNumber: '9200100000000000000001',
+        trackingUrl: 'https://tools.usps.com/go/TrackConfirmAction?tLabels=9200100000000000000001',
+      },
+    ],
+    () => parsedFedEx
+  );
+
+  assert.equal(shipping.shipments[0].carrier, 'FedEx');
+  assert.equal(
+    shipping.shipments[0].trackingUrl,
+    'https://www.fedex.com/fedextrack/?trknbr=9200100000000000000001'
+  );
+
+  const row = buildRowValues(
+    {
+      orderId: '100000002',
+      orderUrl: 'https://www.gobilda.com/account.php?action=view_order&order_id=100000002',
+      gobildaStatus: 'Completed',
+      orderDate: 'Dec 14th 2026',
+      summaryHint: '',
+    },
+    { items: [], totalQty: 0, grandTotal: '$10.00', shipments: shipping.shipments },
+    shipping,
+    'Shipped',
+    '2026-12-15 10:00'
+  );
+  assert.equal(row[6], 'FedEx');
+  assert.equal(
+    row[7],
+    '=HYPERLINK("https://www.fedex.com/fedextrack/?trknbr=9200100000000000000001","9200100000000000000001")'
+  );
 });
 
 test('computeOrderStatus merges goBILDA and carrier status into Awaiting -> Shipped -> Delivered', () => {
